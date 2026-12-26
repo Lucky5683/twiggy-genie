@@ -45,5 +45,7 @@
 
 ## Known Issues & Deployment Status
 
-- **Live Deployment**: Not executed because Render and Vercel CLI/account credentials are not configured in this environment. All deployment manifests (`render.yaml`, `genie/vercel.json`, `docker-compose.yml`, `Dockerfile.backend`, `Dockerfile.mcp`) are ready.
+- **GitHub**: Pushed to `https://github.com/Lucky5683/twiggy-genie.git` (`main`, commit `e32f045`).
+- **PostgreSQL Readiness**: Added `psycopg2-binary==2.9.10`, `postgres://` -> `postgresql://` normalization in `backend/app/database.py`, and `twiggy-genie-db` (Render `plan: free`) in `render.yaml`. Note: Render's free PostgreSQL tier expires after 30 days and has no automatic backups.
+- **Live Cloud Deployment**: Blocked on host authorization — `render` and `vercel` CLIs are not installed and no `RENDER_*` / `VERCEL_*` API tokens are configured in this environment.
 - **LLM Quota**: The `OPENAI_API_KEY` in the current shell environment returned HTTP 429 (quota/rate limit); live OpenAI tool-calling will activate automatically when a funded `OPENAI_API_KEY` is provided.
