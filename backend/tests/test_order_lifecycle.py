@@ -167,17 +167,74 @@ def test_invalid_transitions_and_cancellation_rules(client, db_session):
             assert client.post(f"/api/orders/{oid_b}/cancel", json={}, headers=cust_b).status_code == 400
 
 
-def test_concurrent_advance_only_advances_one_stage(client, db_session, test_engine):
+def test_concurrent_advance_only_advances_one_stage(client, db_session, tmp_path):
+    from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
     cust_headers, order_id, _, _ = _create_order(client, db_session, "lc_conc@example.com")
     op_user = ensure_demo_operator(db_session)
     op_id = op_user.id
     db_session.commit()
-    SessionMaker = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+    # Copy the test order & operator into an isolated file-backed SQLite DB so each thread has its own connection
+    conc_db = tmp_path / "conc.db"
+    conc_engine = create_engine(f"sqlite:///{conc_db.as_posix()}", connect_args={"check_same_thread": False})
+    from app.database import Base
+    from app.models.order import Order, OrderStatusHistory
+    from app.models.restaurant import Restaurant
+
+    Base.metadata.create_all(bind=conc_engine)
+    ConcSession = sessionmaker(autocommit=False, autoflush=False, bind=conc_engine)
+
+    src_order = db_session.query(Order).filter(Order.id == order_id).first()
+    src_rest = db_session.query(Restaurant).filter(Restaurant.id == src_order.restaurant_id).first()
+    seed = ConcSession()
+    seed.add(
+        User(
+            id=op_id,
+            email=op_user.email,
+            name=op_user.name,
+            hashed_password=op_user.hashed_password,
+            default_city="Bengaluru",
+            role="admin",
+        )
+    )
+    seed.add(
+        Restaurant(
+            id=src_rest.id,
+            name=src_rest.name,
+            city=src_rest.city,
+            cuisine=src_rest.cuisine,
+            description=src_rest.description,
+            lat=src_rest.lat,
+            lng=src_rest.lng,
+            rating=src_rest.rating,
+            open_hours=src_rest.open_hours,
+            is_open=src_rest.is_open,
+            price_band=src_rest.price_band,
+        )
+    )
+    seed.add(
+        Order(
+            id=src_order.id,
+            user_id=op_id,
+            restaurant_id=src_order.restaurant_id,
+            status="PLACED",
+            subtotal=src_order.subtotal,
+            delivery_fee=0,
+            taxes=0,
+            discount=0,
+            total_amount=src_order.total_amount,
+            delivery_address=src_order.delivery_address,
+            delivery_city=src_order.delivery_city,
+        )
+    )
+    seed.add(OrderStatusHistory(order_id=src_order.id, status="PLACED", note="Seeded"))
+    seed.commit()
+    seed.close()
 
     def _worker():
-        s = SessionMaker()
+        s = ConcSession()
         try:
             op = s.query(User).filter(User.id == op_id).first()
             res = order_service.advance_order_status(s, op, order_id, target_status="CONFIRMED")
@@ -193,10 +250,14 @@ def test_concurrent_advance_only_advances_one_stage(client, db_session, test_eng
         r1, r2 = f1.result(), f2.result()
 
     assert sorted([r1[0], r2[0]]) == ["err", "ok"], f"Unexpected results: {r1}, {r2}"
-    db_session.expire_all()
-    final = client.get(f"/api/orders/{order_id}", headers=cust_headers).json()
-    assert final["status"] == "CONFIRMED"
-    assert [h["status"] for h in final["status_history"]] == ["PLACED", "CONFIRMED"]
+    check = ConcSession()
+    try:
+        final = check.query(Order).filter(Order.id == order_id).first()
+        assert final.status == "CONFIRMED"
+        assert [h.status for h in final.status_history] == ["PLACED", "CONFIRMED"]
+    finally:
+        check.close()
+        conc_engine.dispose()
 
 
 def test_order_history_can_cancel_and_sorting(client, db_session):

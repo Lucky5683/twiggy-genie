@@ -13,6 +13,8 @@ services:
     startCommand: PYTHONPATH=backend:. uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.7"
       - key: APP_ENV
         value: production
       - key: DATABASE_URL
@@ -38,6 +40,8 @@ services:
     startCommand: PYTHONPATH=backend:. uvicorn mcp_server.server:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.7"
       - key: APP_ENV
         value: production
       - key: DATABASE_URL
